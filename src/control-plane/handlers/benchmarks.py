@@ -113,6 +113,17 @@ def _feature_stats(features: list[str], m: dict[str, Any]) -> list[dict[str, str
             }
         )
         stats.append({"key": "Judge cost", "value": f"${m.get('routing_judge_cost_usd', 0.0):.4f}"})
+    if "system_prompt_optimisation" in features:
+        versions = m.get("system_prompt_versions") or []
+        if versions:
+            stats.append({"key": "Prompt version", "value": ", ".join(versions)})
+        chars = int(m.get("system_prompt_chars", 0))
+        baseline = int(m.get("system_prompt_baseline_chars", 0))
+        if chars:
+            size = f"{chars:,} chars"
+            if baseline:
+                size += f" ({(chars - baseline) * 100 / baseline:+.0f}% vs v1)"
+            stats.append({"key": "Orchestrator prompt size", "value": size})
     # Future strategies append their stats here (e.g. tool cache).
     return stats
 

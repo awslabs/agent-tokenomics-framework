@@ -95,6 +95,22 @@ export default function Flags() {
     }
   }
 
+  async function toggleSystemPrompt(enabled: boolean) {
+    if (!flags) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await api.putFlags({
+        system_prompt_optimisation: { enabled, params: flags.system_prompt_optimisation?.params ?? {} },
+      });
+      setFlags(updated);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (error)
     return (
       <Alert type="error" header="Could not load flags">
@@ -108,6 +124,7 @@ export default function Flags() {
   const ctxFlag = flags.context_management ?? { enabled: false, params: {} };
   const ctxOn = ctxFlag.enabled;
   const routingOn = (flags.model_routing ?? { enabled: false }).enabled;
+  const spOn = (flags.system_prompt_optimisation ?? { enabled: false }).enabled;
   // Strategy is always "auto": sliding window when caching is off, summarize when on.
   const ctxResolved = on ? "summarize" : "sliding window";
   // The one tunable for the active manager: window_size (cache OFF) or
@@ -274,6 +291,27 @@ export default function Flags() {
             ) : (
               <StatusIndicator type="stopped">
                 Off — baseline. Each agent runs its single static model.
+              </StatusIndicator>
+            ),
+          )}
+
+          {/* System prompt optimisation */}
+          {row(
+            "system_prompt_optimisation",
+            "System prompt optimisation",
+            "Build the orchestrator with a trimmed, versioned system prompt (same rules, repetition removed, ~60% shorter). Every version is frozen byte-for-byte so it stays cacheable. Every orchestrator call sends fewer input tokens.",
+            <Toggle
+              checked={spOn}
+              disabled={saving || !canWrite}
+              onChange={(e) => toggleSystemPrompt(e.detail.checked)}
+            >
+              {spOn ? "Enabled" : "Disabled"}
+            </Toggle>,
+            spOn ? (
+              <StatusIndicator type="success">On — trimmed prompt (v2) applies next turn.</StatusIndicator>
+            ) : (
+              <StatusIndicator type="stopped">
+                Off — baseline. The original system prompt (v1).
               </StatusIndicator>
             ),
           )}

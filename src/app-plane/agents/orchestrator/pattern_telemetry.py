@@ -11,6 +11,10 @@ folds that helper agent's spend into the `UsageCollector` (so per-agent costs
 still sum to the turn total) and returns a small telemetry block describing what
 the pattern did this turn (None when the pattern is OFF). Keeping this here keeps
 `agent.py` focused on the turn flow rather than per-pattern measurement.
+
+System-prompt optimisation has no helper agent (its saving is already inside the
+orchestrator's input tokens); `record_system_prompt` reports the prompt version
+that actually ran and its size (`flag_signature()` carries the configured version).
 """
 
 from __future__ import annotations
@@ -23,8 +27,26 @@ from strands import Agent
 import config
 from tokenomics.cost import UsageCollector
 from tokenomics.factory import BuiltContextManager
+from tokenomics.system_prompts import ResolvedPrompt
 
 logger = logging.getLogger(__name__)
+
+
+def record_system_prompt(flags, orch_prompt: ResolvedPrompt) -> dict[str, Any] | None:
+    """Report the system-prompt optimisation pattern for this turn (None when OFF).
+
+    No spend to fold in: a shorter prompt simply shows up as fewer orchestrator
+    input tokens. The block carries the version (so a benchmark run or the Advisor
+    can attribute cost to an exact prompt) and the prompt size vs the original.
+    """
+    if not flags.system_prompt_optimisation.enabled:
+        return None
+    return {
+        "enabled": True,
+        "version": orch_prompt.version,
+        "chars": {orch_prompt.role: orch_prompt.chars},
+        "baseline_chars": {orch_prompt.role: orch_prompt.baseline_chars},
+    }
 
 
 def record_context_mgmt(

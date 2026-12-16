@@ -989,6 +989,35 @@ analysis.
 
 > **Deeper reference:** [`docs/optimisation-patterns/model-routing.md`](optimisation-patterns/model-routing.md).
 
+#### System-prompt optimisation (trimmed, frozen prompt versions)
+
+With the `system_prompt_optimisation` flag on, the orchestrator is built with a trimmed system
+prompt (`v2`, ~60% shorter, same rules) instead of the original (`v1`). The orchestrator's prompt
+is the largest fixed block of every request and is re-sent on every model call, so a shorter
+version lowers the cost of every orchestrator call. `v2` removes repetition: the specialist
+descriptions (the `ask_knowledge` / `ask_order` tool docstrings already carry them, in the same
+request) and the "don't fabricate" rule that `v1` states three times.
+
+`src/app-plane/tokenomics/system_prompts.py` is the registry: OFF resolves to `v1` (the original
+constant itself, so OFF is byte-identical), ON to `params.version` (default `v2`; unknown → `v2`).
+`handle_turn` passes the resolved text to `Agent(system_prompt=...)`, so a flip applies next turn,
+the same construction-time toggle as prompt caching. No hook.
+
+**Versions are frozen.** A one-byte change to the system prompt invalidates the cached prefix for
+every session, so `tests/system_prompt_optimisation/` pins each version's SHA-256. To change a
+prompt, add a new version (`v3`) and register it; never edit an existing one. Each turn's usage
+carries a `system_prompt` block (`version`, `chars`, `baseline_chars`): `flag_signature()` carries the
+configured version (`system_prompt_optimisation=v2`), the block records the version that actually ran
+and its size; benchmarks show **Prompt version** and **Orchestrator prompt size**.
+
+The saving is largest with prompt caching OFF and roughly neutral with caching ON: the cached
+prefix is shared across sessions, so trimmed tokens are almost all cache reads ($0.10/M on
+Sonnet). The full saving applies wherever the prefix is not cached: cache OFF, a cold cache (gaps
+longer than the TTL), and model-routing switches to a cold model.
+
+> **Deeper reference:** [`docs/optimisation-patterns/system-prompt-optimisation.md`](optimisation-patterns/system-prompt-optimisation.md)
+> (the trim, cache-point placement and the 512-token checkpoint minimum, and benchmark results).
+
 #### Cost attribution (per agent, per model)
 
 Different models bill differently, so the collector **must not sum tokens across models before
@@ -1105,7 +1134,7 @@ def current() -> FlagConfig:
         return _cached
 ```
 
-> **Four flags ship.** `ALL_FEATURES = (prompt_cache, memory, context_management, model_routing)`.
+> **Five flags ship.** `ALL_FEATURES = (prompt_cache, memory, context_management, model_routing, system_prompt_optimisation)`.
 > Older design docs list a larger toggle model (checkpoints, etc.); those are not flags.
 > Governance caps are a *separate* config contract (UsagePlans), not feature flags.
 
@@ -1460,12 +1489,18 @@ as its default, so the two planes deploy independently.
 PROMPT_CACHE = "prompt_cache"
 MEMORY = "memory"
 CONTEXT_MANAGEMENT = "context_management"
-ALL_FEATURES = (PROMPT_CACHE, MEMORY, CONTEXT_MANAGEMENT)
+MODEL_ROUTING = "model_routing"
+SYSTEM_PROMPT_OPTIMISATION = "system_prompt_optimisation"
+ALL_FEATURES = (PROMPT_CACHE, MEMORY, CONTEXT_MANAGEMENT, MODEL_ROUTING, SYSTEM_PROMPT_OPTIMISATION)
 # ...
 def flag_signature(self) -> str:
-    """Compact human-readable tag, e.g. 'prompt_cache=on' / 'baseline'."""
+    """Compact human-readable tag, e.g. 'prompt_cache=on+system_prompt_optimisation=v2' / 'baseline'."""
     on = [name for name in ALL_FEATURES if getattr(self, name).enabled]
-    return "+".join(f"{n}=on" for n in on) if on else "baseline"
+    tags = [
+        f"{n}={self.system_prompt_params().version}" if n == SYSTEM_PROMPT_OPTIMISATION else f"{n}=on"
+        for n in on
+    ]
+    return "+".join(tags) if tags else "baseline"
 ```
 
 The `flag_signature` is stamped on every turn's identity so a benchmark run can be attributed
@@ -2476,7 +2511,9 @@ schema-less):
 PROMPT_CACHE = "prompt_cache"
 MEMORY = "memory"
 CONTEXT_MANAGEMENT = "context_management"
-ALL_FEATURES = (PROMPT_CACHE, MEMORY, CONTEXT_MANAGEMENT)
+MODEL_ROUTING = "model_routing"
+SYSTEM_PROMPT_OPTIMISATION = "system_prompt_optimisation"
+ALL_FEATURES = (PROMPT_CACHE, MEMORY, CONTEXT_MANAGEMENT, MODEL_ROUTING, SYSTEM_PROMPT_OPTIMISATION)
 # ...
 def prompt_cache_params(self) -> PromptCacheParams:
     p = self.prompt_cache.params or {}

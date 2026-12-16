@@ -1,8 +1,8 @@
 """/flags handler -- read and update feature flags.
 
 The agent reads the same flag store, so a PUT here changes agent behavior on the
-next turn (no redeploy). V1 flags: prompt_cache, memory, context_management
-(see shared/flags_schema.py).
+next turn (no redeploy). V1 flags: prompt_cache, memory, context_management,
+model_routing, system_prompt_optimisation (see shared/flags_schema.py).
 """
 
 from __future__ import annotations

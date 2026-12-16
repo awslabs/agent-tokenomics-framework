@@ -60,6 +60,12 @@ const FEATURE_CATALOG = [
     description:
       "Routes each step to a model tier by complexity: the orchestrator drops simple steps to Haiku (Nova-Lite judge), specialists escalate hard steps to Sonnet (heuristic). Fails to the safe default.",
   },
+  {
+    id: "system_prompt_optimisation",
+    name: "System prompt optimisation",
+    description:
+      "Swaps the orchestrator's system prompt for a trimmed, frozen version (v2, ~60% shorter, same rules). Fewer input tokens on every orchestrator call; the saving is largest with caching off.",
+  },
 ] as const;
 
 const featureName = (id: string) => FEATURE_CATALOG.find((f) => f.id === id)?.name ?? id;
