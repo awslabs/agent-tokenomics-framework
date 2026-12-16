@@ -30,18 +30,26 @@ class TurnResult:
     governance: dict[str, Any] = field(default_factory=dict)
 
 
-def assemble_usage(collector: UsageCollector, ctx_stats: dict | None, mr_stats: dict | None) -> dict:
+def assemble_usage(
+    collector: UsageCollector,
+    ctx_stats: dict | None,
+    mr_stats: dict | None,
+    sp_stats: dict | None = None,
+) -> dict:
     """The turn's usage dict + the optional per-pattern telemetry blocks.
 
-    Shared by both completed paths (normal + output-cap). `ctx_stats` is the
+    Shared by every path that spent tokens (normal, output-cap, failed turn). `ctx_stats` is the
     context-management pattern's effect (None when OFF); `mr_stats` is the
-    model-routing pattern's effect (None when OFF).
+    model-routing pattern's effect (None when OFF); `sp_stats` is the
+    system-prompt optimisation pattern's prompt version + size (None when OFF).
     """
     usage = collector.to_dict()
     if ctx_stats:
         usage["context_mgmt"] = ctx_stats
     if mr_stats:
         usage["model_routing"] = mr_stats
+    if sp_stats:
+        usage["system_prompt"] = sp_stats
     return usage
 
 

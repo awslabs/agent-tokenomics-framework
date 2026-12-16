@@ -13,6 +13,7 @@ export interface FlagConfig {
   memory: FeatureFlag;
   context_management: FeatureFlag;
   model_routing: FeatureFlag;
+  system_prompt_optimisation: FeatureFlag;
 }
 
 export interface Metrics {
@@ -39,6 +40,10 @@ export interface Metrics {
   routing_orch_cheap_calls?: number;
   routing_escalated_calls?: number;
   routing_judge_cost_usd?: number;
+  // system_prompt_optimisation pattern (empty / zero when OFF)
+  system_prompt_versions?: string[];
+  system_prompt_chars?: number;
+  system_prompt_baseline_chars?: number;
 }
 
 // Average input tokens / cost at each turn index (lib/metrics.per_turn).

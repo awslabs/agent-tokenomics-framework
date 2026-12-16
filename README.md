@@ -81,6 +81,8 @@ and can be benchmarked against a baseline.
 | **[Model routing by step complexity](docs/optimisation-patterns/model-routing.md)** | An LLM-as-a-judge classifies each step; simple steps go to a cheaper model, hard ones to a more capable model. |
 | **[Conversation memory](docs/optimisation-patterns/conversation-memory.md)** | Keeps context across turns with AgentCore Memory; a baseline that lets you measure how caching and context management affect cost. |
 
+**System-prompt optimisation** is a toggle-able lever: with the `system_prompt_optimisation` flag on, the orchestrator uses a trimmed version of its system prompt (`v2`, about 60% shorter, same rules) in place of the original (`v1`). The system prompt is re-sent on every model call, so a shorter one lowers the fixed cost of every orchestrator call. Each prompt version is frozen by a test (a one-byte change would invalidate the prompt cache for every session), and each turn reports which version ran. The saving is largest with prompt caching off; with caching on it is roughly neutral, because cached prompt tokens are already cheap to re-read. See [`docs/optimisation-patterns/system-prompt-optimisation.md`](docs/optimisation-patterns/system-prompt-optimisation.md) and the developer guide §3.6.
+
 ### Control plane
 
 | Feature | What it does |

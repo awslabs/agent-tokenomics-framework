@@ -53,7 +53,13 @@ def aggregate(conversations: list[dict[str, Any]]) -> dict[str, Any]:
         "routing_orch_cheap_calls": 0,  # orchestrator steps routed DOWN to cheap
         "routing_escalated_calls": 0,  # specialist steps escalated UP to capable
         "routing_judge_cost_usd": 0.0,
+        # system_prompt_optimisation pattern (empty / zero when OFF). One run pins
+        # one flag config, so normally one version and a constant prompt size.
+        "system_prompt_versions": [],
+        "system_prompt_chars": 0,
+        "system_prompt_baseline_chars": 0,
     }
+    sp_versions: set[str] = set()
     for conv in conversations:
         usage = conv.get("usage") or {}
         totals["conversations"] += 1
@@ -84,6 +90,17 @@ def aggregate(conversations: list[dict[str, Any]]) -> dict[str, Any]:
         totals["routing_escalated_calls"] += int(mr.get("specialist_escalated_calls", 0))
         totals["routing_judge_cost_usd"] += float(mr.get("judge_cost_usd", 0.0))
 
+        sp = usage.get("system_prompt") or {}
+        if sp.get("version"):
+            sp_versions.add(str(sp["version"]))
+            # Orchestrator prompt size: constant within a run, so take the first.
+            if not totals["system_prompt_chars"]:
+                totals["system_prompt_chars"] = int((sp.get("chars") or {}).get("orchestrator", 0))
+                totals["system_prompt_baseline_chars"] = int(
+                    (sp.get("baseline_chars") or {}).get("orchestrator", 0)
+                )
+
+    totals["system_prompt_versions"] = sorted(sp_versions)
     convs = max(totals["conversations"], 1)
     denom = max(totals["total_input_tokens"], 1)
     totals["cache_hit_ratio"] = round(totals["cache_read_tokens"] / denom, 4)

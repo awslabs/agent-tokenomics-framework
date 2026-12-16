@@ -351,6 +351,8 @@ function patternParts(flagConfig?: string) {
   const memory = active.has("memory=on");
   const ctx = active.has("context_management=on");
   const routing = active.has("model_routing=on");
+  // Carries its version ("=v2"), not "=on".
+  const systemPrompt = [...active].some((t) => t.startsWith("system_prompt_optimisation="));
   return (
     <>
       {" · "}
@@ -359,6 +361,8 @@ function patternParts(flagConfig?: string) {
       <b>Context Mgmt</b> {ctx ? "ON" : "OFF"}
       {" · "}
       <b>Model Routing</b> {routing ? "ON" : "OFF"}
+      {" · "}
+      <b>System Prompt</b> {systemPrompt ? "ON" : "OFF"}
     </>
   );
 }

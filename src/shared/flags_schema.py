@@ -1,7 +1,7 @@
 """Feature-flag schema shared by both planes.
 
-V1 toggles: prompt-cache placement, short-term memory and context management.
-All strategy code is
+V1 toggles: prompt-cache placement, short-term memory, context management,
+model routing and system-prompt optimisation. All strategy code is
 baked into the agent and defaults OFF; the control plane flips a flag and the
 agent reads it (no redeploy). More flags are added here as features land.
 
@@ -20,8 +20,14 @@ PROMPT_CACHE = "prompt_cache"
 MEMORY = "memory"
 CONTEXT_MANAGEMENT = "context_management"
 MODEL_ROUTING = "model_routing"
+SYSTEM_PROMPT_OPTIMISATION = "system_prompt_optimisation"
 
-ALL_FEATURES = (PROMPT_CACHE, MEMORY, CONTEXT_MANAGEMENT, MODEL_ROUTING)
+ALL_FEATURES = (PROMPT_CACHE, MEMORY, CONTEXT_MANAGEMENT, MODEL_ROUTING, SYSTEM_PROMPT_OPTIMISATION)
+
+# system_prompt_optimisation versions. OFF always uses the baseline (the original
+# prompt); ON uses the configured version, falling back to the default.
+SYSTEM_PROMPT_BASELINE_VERSION = "v1"
+SYSTEM_PROMPT_DEFAULT_VERSION = "v2"
 
 # context_management strategies. "auto" resolves from the prompt_cache flag.
 CTX_AUTO = "auto"
@@ -124,6 +130,20 @@ class ModelRoutingParams:
 
 
 @dataclass
+class SystemPromptParams:
+    """Tunables for the system-prompt optimisation pattern (on/off only in the UI).
+
+    Attributes:
+        version: the orchestrator prompt version used when the flag is ON. OFF
+            always uses SYSTEM_PROMPT_BASELINE_VERSION ("v1", the original), so the
+            benchmark baseline never changes. An unknown version falls back to
+            SYSTEM_PROMPT_DEFAULT_VERSION in the app-plane prompt registry.
+    """
+
+    version: str = SYSTEM_PROMPT_DEFAULT_VERSION
+
+
+@dataclass
 class FeatureFlag:
     """A single feature flag: enabled state + feature-specific params."""
 
@@ -144,6 +164,7 @@ class FlagConfig:
     memory: FeatureFlag = field(default_factory=FeatureFlag)
     context_management: FeatureFlag = field(default_factory=FeatureFlag)
     model_routing: FeatureFlag = field(default_factory=FeatureFlag)
+    system_prompt_optimisation: FeatureFlag = field(default_factory=FeatureFlag)
 
     # ---- (de)serialization -------------------------------------------------
 
@@ -153,6 +174,7 @@ class FlagConfig:
             MEMORY: asdict(self.memory),
             CONTEXT_MANAGEMENT: asdict(self.context_management),
             MODEL_ROUTING: asdict(self.model_routing),
+            SYSTEM_PROMPT_OPTIMISATION: asdict(self.system_prompt_optimisation),
         }
 
     @classmethod
@@ -162,6 +184,7 @@ class FlagConfig:
         mem = data.get(MEMORY, {}) or {}
         ctx = data.get(CONTEXT_MANAGEMENT, {}) or {}
         mr = data.get(MODEL_ROUTING, {}) or {}
+        sp = data.get(SYSTEM_PROMPT_OPTIMISATION, {}) or {}
         return cls(
             prompt_cache=FeatureFlag(
                 enabled=bool(pc.get("enabled", False)),
@@ -178,6 +201,10 @@ class FlagConfig:
             model_routing=FeatureFlag(
                 enabled=bool(mr.get("enabled", False)),
                 params=dict(mr.get("params", {})),
+            ),
+            system_prompt_optimisation=FeatureFlag(
+                enabled=bool(sp.get("enabled", False)),
+                params=dict(sp.get("params", {})),
             ),
         )
 
@@ -223,12 +250,26 @@ class FlagConfig:
             judge_model=str(p.get("judge_model", "") or ""),
         )
 
+    def system_prompt_params(self) -> SystemPromptParams:
+        p = self.system_prompt_optimisation.params or {}
+        return SystemPromptParams(
+            version=str(p.get("version", "") or SYSTEM_PROMPT_DEFAULT_VERSION),
+        )
+
     # ---- benchmark identity ------------------------------------------------
 
     def flag_signature(self) -> str:
-        """Compact human-readable tag, e.g. 'prompt_cache=on' / 'baseline'."""
+        """Compact human-readable tag, e.g. 'prompt_cache=on+system_prompt_optimisation=v2' / 'baseline'.
+
+        system_prompt_optimisation carries its version, not "on", so metering and
+        benchmark records can tell prompt versions apart.
+        """
         on = [name for name in ALL_FEATURES if getattr(self, name).enabled]
-        return "+".join(f"{n}=on" for n in on) if on else "baseline"
+        tags = [
+            f"{n}={self.system_prompt_params().version}" if n == SYSTEM_PROMPT_OPTIMISATION else f"{n}=on"
+            for n in on
+        ]
+        return "+".join(tags) if tags else "baseline"
 
 
 def default_flag_config() -> dict[str, Any]:

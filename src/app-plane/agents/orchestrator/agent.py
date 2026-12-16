@@ -23,8 +23,11 @@ from strands import Agent
 from strands.types.exceptions import MaxTokensReachedException
 
 import config
-from agents.orchestrator.pattern_telemetry import record_context_mgmt, record_model_routing
-from agents.orchestrator.prompts import ORCHESTRATOR_PROMPT
+from agents.orchestrator.pattern_telemetry import (
+    record_context_mgmt,
+    record_model_routing,
+    record_system_prompt,
+)
 from agents.orchestrator.turn_results import (
     TurnResult,
     advance_counters,
@@ -49,6 +52,7 @@ from tokenomics.hooks.quota import QuotaHook
 from tokenomics.hooks.tool_cap import ToolCapHook
 from tokenomics.identity import RunContext
 from tokenomics.routing import RoutingUsageTracker
+from tokenomics.system_prompts import resolve_system_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +124,7 @@ def _settle_failed_turn(
     orch_model_id: str,
     routing: tuple,
     outcome: GovernanceOutcome,
+    sp_stats: dict | None = None,
 ) -> None:
     """Count the spend of a turn that raised after model calls had started.
 
@@ -127,6 +132,8 @@ def _settle_failed_turn(
     was already spent (specialists record into `collector` as they finish; the
     orchestrator's own usage is recovered from its event-loop metrics when
     `orchestrator` is given, i.e. it was not recorded before the failure).
+    `sp_stats` is the system-prompt block (which prompt version ran), so a failed
+    turn's usage event reports it like the other exit paths do.
     Best-effort and never raises, so the caller's original error is preserved.
     """
     try:
@@ -136,7 +143,7 @@ def _settle_failed_turn(
         mr_stats = None
         with contextlib.suppress(Exception):  # judge spend is a best-effort extra
             mr_stats = record_model_routing(flags, orch_router, orch_tracker, built, collector)
-        usage = assemble_usage(collector, None, mr_stats)
+        usage = assemble_usage(collector, None, mr_stats, sp_stats)
         advance_counters(ctx, gov_config, session_cap, turn_tokens(usage))
         finalize_turn(
             ctx,
@@ -247,9 +254,13 @@ def handle_turn(message: str, ctx: RunContext) -> TurnResult:
     judge_quota_hook = QuotaHook(ctx.user_id, gov_config.quota_for(ctx.user_id), outcome)
     orch_router = build_router("orchestrator", flags, orch_limits_cfg, quota_hook=judge_quota_hook)
     ctx_mgr = build_conversation_manager(flags, orch_model, hooks=[quota_hook])
+    # System-prompt optimisation pattern: OFF -> the original prompt (v1,
+    # byte-identical); ON -> the trimmed, frozen version. Chosen at construction,
+    # so a flag flip applies next turn (the orchestrator is rebuilt every turn).
+    orch_prompt = resolve_system_prompt("orchestrator", flags)
     orchestrator = Agent(
         model=orch_router.router or orch_model,
-        system_prompt=ORCHESTRATOR_PROMPT,
+        system_prompt=orch_prompt.text,
         tools=specialist_tools,
         callback_handler=None,
         session_manager=session_manager,
@@ -317,7 +328,8 @@ def handle_turn(message: str, ctx: RunContext) -> TurnResult:
             ctx_mgr, orchestrator, collector, messages_restored, removed_before, blocks_masked
         )
         mr_stats = record_model_routing(flags, orch_router, orch_tracker, built, collector)
-        usage = assemble_usage(collector, ctx_stats, mr_stats)
+        sp_stats = record_system_prompt(flags, orch_prompt)
+        usage = assemble_usage(collector, ctx_stats, mr_stats, sp_stats)
         model_ids = build_model_ids(built, mr_stats, orch_router)
         # Only show salvaged text if it looks like a real answer — skip Strands'
         # internal tool-use/limit notes which aren't meaningful to a customer.
@@ -356,6 +368,7 @@ def handle_turn(message: str, ctx: RunContext) -> TurnResult:
             ),
             routing=(flags, orch_router, orch_tracker, built),
             outcome=outcome,
+            sp_stats=record_system_prompt(flags, orch_prompt),
         )
         raise
 
@@ -363,7 +376,8 @@ def handle_turn(message: str, ctx: RunContext) -> TurnResult:
         ctx_mgr, orchestrator, collector, messages_restored, removed_before, blocks_masked
     )
     mr_stats = record_model_routing(flags, orch_router, orch_tracker, built, collector)
-    usage = assemble_usage(collector, ctx_stats, mr_stats)
+    sp_stats = record_system_prompt(flags, orch_prompt)
+    usage = assemble_usage(collector, ctx_stats, mr_stats, sp_stats)
     model_ids = build_model_ids(built, mr_stats, orch_router)
 
     # Advance the running counters the NEXT turn reads (session cap + per-user
